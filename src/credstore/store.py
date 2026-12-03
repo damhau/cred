@@ -14,7 +14,7 @@ from pathlib import Path
 from . import audit
 from .agent import AgentClient, socket_path
 from .core import KEEP, CredError, check_name, check_tier, expiry, utcnow
-from .dpapi import PowerShell
+from .dpapi import default_backend
 from .fido import WindowsFido
 from .keys import Keyring, secret_entropy
 
@@ -38,11 +38,17 @@ def prompt_passphrase(prompt="Passphrase: "):
 class Store:
     def __init__(self, path=None, dpapi=None, fido=None, agent=None, ask_passphrase=None):
         self.path = Path(path or os.environ.get("CREDSTORE_DB", DEFAULT_DB)).expanduser()
-        self.dpapi = dpapi or PowerShell()
+        self._dpapi = dpapi
         self.fido = fido or WindowsFido()
         self.agent = agent or AgentClient(socket_path(self.path))
         self.ask_passphrase = ask_passphrase or prompt_passphrase
         self.keys = Keyring(self)
+
+    @property
+    def dpapi(self):
+        if self._dpapi is None:
+            self._dpapi = default_backend()
+        return self._dpapi
 
     def _open(self, create=True):
         """A connection, or None when there is no database yet and create is false. A new directory is 700 and a new file 600."""

@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import audit
 from .core import CredError
+from .dpapi import Helper
 
 PR_SET_DUMPABLE = 4
 MAX_MESSAGE = 1 << 20
@@ -144,6 +145,8 @@ class Agent:
         self.last = time.monotonic()
         self.reads = 0
         self.sock = None
+        if isinstance(store.dpapi, Helper):
+            store.dpapi.keep_alive = True
 
     def bind(self):
         private_dir(self.path.parent)
@@ -184,6 +187,8 @@ class Agent:
 
     def close(self, reason):
         self.key[:] = bytes(len(self.key))
+        if isinstance(self.store.dpapi, Helper):
+            self.store.dpapi.close()
         try:
             self.sock.close()
             self.path.unlink()

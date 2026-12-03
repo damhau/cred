@@ -29,8 +29,23 @@ WSL side:
     cred init                                   # pick the unlock device, set the recovery passphrase, one device check
     cred doctor --device
 
-Upgrade with `uv tool upgrade credstore`; pin a release with `git+https://github.com/damhau/cred@v0.3.1`. Keep the
+Upgrade with `uv tool upgrade credstore`; pin a release with `git+https://github.com/damhau/cred@v0.4.0`. Keep the
 recovery passphrase somewhere safe, offline: it is the way back in if the device is lost or reset.
+
+### Faster DPAPI calls (optional)
+
+By default every DPAPI call starts `powershell.exe`, about 0.25 s each. `cred-helper.exe`, a small Go program in
+`helper/`, makes the same calls without PowerShell, and the agent keeps one running while the store is unlocked, so a
+locked read no longer starts a Windows process. From a clone, with Go on the WSL side:
+
+    helper/install.sh       # builds it and installs it in %LOCALAPPDATA%\Programs\cred, only when it changed
+    cred doctor             # shows which one cred uses, and checks that the two open each other's blobs
+
+cred uses it as soon as it is there, and `CREDSTORE_HELPER=off` goes back to PowerShell. The blobs are the same either
+way, so nothing is re-encrypted. To keep Windows Defender's checks at start-up short, the helper is built on this PC (no
+Mark of the Web), stays on NTFS where Defender caches its verdict (it is never started from `\\wsl.localhost`), and builds
+reproducibly, so running `install.sh` again only replaces it when the code changed. Run `cred lock` before reinstalling:
+Windows does not let a running exe be replaced.
 
 ### Choosing the unlock device
 
@@ -108,6 +123,7 @@ From Python (`uv run --with git+https://github.com/damhau/cred script.py`): `cre
 |--------------------------|----------------------------------------------|
 | `CREDSTORE_DB`           | `~/.config/credstore/store.db`               |
 | `CREDSTORE_POWERSHELL`   | `powershell.exe`                             |
+| `CREDSTORE_HELPER`       | `%LOCALAPPDATA%\Programs\cred\cred-helper.exe` when installed; `off` for powershell.exe |
 | `CREDSTORE_UV_EXE`       | `uv.exe` on the PATH                         |
 | `CREDSTORE_AGENT_SOCKET` | `$XDG_RUNTIME_DIR/credstore/agent-<db hash>.sock` |
 | `CREDSTORE_AUDIT_LOG`    | `$XDG_STATE_HOME/credstore/audit.log`        |
@@ -115,7 +131,9 @@ From Python (`uv run --with git+https://github.com/damhau/cred script.py`): `cre
 ## Development
 
     uv run pytest
+    cd helper && go test ./...      # on Windows, also checks its blobs against PowerShell's
 
-DPAPI and the WebAuthn devices are replaced by fakes in the tests. The agent tests need unix sockets and are skipped where
-those are blocked (for example inside a sandbox); CI runs all of them. `cred doctor --device` is the
-end-to-end check on real hardware.
+DPAPI and the WebAuthn devices are replaced by fakes in the Python tests, and cred-helper.exe by a stand-in that speaks
+its protocol. The helper's DPAPI tests need Windows; CI runs them on a Windows runner. The agent tests need unix sockets
+and are skipped where those are blocked (for example inside a sandbox); CI runs all of them. `cred doctor --device` is
+the end-to-end check on real hardware.

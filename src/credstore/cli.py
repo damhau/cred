@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import agent, audit
 from .core import KEEP, TIERS, VAR_RE, CredError, check_name, expiry, parse_duration, parse_expires, utcnow
-from .dpapi import HEX_BLOB_RE, PowerShell
+from .dpapi import HELPER_PROTOCOL, HEX_BLOB_RE, Helper, PowerShell
 from .fido import WindowsFido, find_uv
 from .keys import DEVICE_METHODS, DEVICE_NAMES, DEVICES, LABELS, METHODS
 from .store import Store
@@ -267,6 +267,19 @@ def cmd_log(args, store):
         print(f"{when}  {e['event']:<9} {e.get('name', ''):<24} {e.get('tier', ''):<8} {result:<6}  {chain}".rstrip())
 
 
+def helper_matches_powershell(helper, ps):
+    """Blobs from either one open with the other, so the store works with both and old blobs keep opening."""
+    entropy = os.urandom(32)
+    try:
+        same = (ps.unprotect(helper.protect(CANARY)) == CANARY and helper.unprotect(ps.protect(CANARY)) == CANARY
+                and ps.unprotect_bytes(helper.protect_bytes(CANARY.encode(), entropy), entropy) == CANARY.encode()
+                and helper.unprotect_bytes(ps.protect_bytes(CANARY.encode(), entropy), entropy) == CANARY.encode())
+    except CredError as e:
+        return "FAIL", f"cred-helper.exe and powershell.exe: {e}"
+    return ("ok", "cred-helper.exe and powershell.exe open each other's blobs") if same else \
+        ("FAIL", "cred-helper.exe and powershell.exe decrypt to different values")
+
+
 def cmd_doctor(args, store):
     bad = []
 
@@ -275,13 +288,21 @@ def cmd_doctor(args, store):
         if level == "FAIL":
             bad.append(text)
 
-    if isinstance(store.dpapi, PowerShell):
+    if isinstance(store.dpapi, Helper):
+        try:
+            protocol = store.dpapi.protocol()
+            report("ok" if protocol == HELPER_PROTOCOL else "FAIL", f"cred-helper.exe: {store.dpapi.exe}" if protocol == HELPER_PROTOCOL
+                   else f"cred-helper.exe speaks protocol {protocol}, this cred needs {HELPER_PROTOCOL}: run helper/install.sh again")
+        except CredError as e:
+            report("FAIL", f"cred-helper.exe: {e}")
+    elif isinstance(store.dpapi, PowerShell):
         exe = shutil.which(store.dpapi.exe)
-        report("ok" if exe else "FAIL", f"{store.dpapi.exe}: {exe or 'not found (WSL2 interop disabled? set CREDSTORE_POWERSHELL)'}")
+        hint = "" if os.environ.get("CREDSTORE_HELPER") == "off" else " (cred-helper.exe would be faster: helper/install.sh)"
+        report("ok" if exe else "FAIL", f"{store.dpapi.exe}: {exe + hint if exe else 'not found (WSL2 interop disabled? set CREDSTORE_POWERSHELL)'}")
     try:
         start = time.monotonic()
         back = store.dpapi.unprotect(store.dpapi.protect(CANARY))
-        report("ok" if back == CANARY else "FAIL", f"DPAPI round trip ({time.monotonic() - start:.1f}s)" if back == CANARY
+        report("ok" if back == CANARY else "FAIL", f"DPAPI round trip ({(time.monotonic() - start) * 1000:.0f} ms)" if back == CANARY
                else "DPAPI round trip returned a different value")
         right, wrong = os.urandom(32), os.urandom(32)
         blob = store.dpapi.protect_bytes(CANARY.encode(), right)
@@ -293,6 +314,8 @@ def cmd_doctor(args, store):
             report("ok", "DPAPI with entropy: a wrong key is refused")
     except CredError as e:
         report("FAIL", f"DPAPI: {e}")
+    if isinstance(store.dpapi, Helper) and shutil.which(PowerShell().exe):
+        report(*helper_matches_powershell(store.dpapi, PowerShell()))
 
     slots = store.keyslots()
     methods = Counter(s["method"] for s in slots)
@@ -397,7 +420,7 @@ def build_parser():
     lg = add(sub, "log", cmd_log, "show the audit log (who read what)")
     lg.add_argument("-n", type=int, default=20, help="entries to show (default 20)")
     lg.add_argument("--json", action="store_true")
-    d = add(sub, "doctor", cmd_doctor, "check PowerShell, DPAPI, keys and the agent")
+    d = add(sub, "doctor", cmd_doctor, "check DPAPI (cred-helper.exe or PowerShell), keys and the agent")
     d.add_argument("--device", action="store_true", help="also check that your unlock device opens the store (one check)")
     d.add_argument("--with", dest="with_", choices=DEVICES, help="the device to check, when you enrolled both")
     d.add_argument("--yubikey", dest="device", action="store_true", help=argparse.SUPPRESS)
