@@ -4,7 +4,9 @@ package main
 
 import (
 	"encoding/base64"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -19,9 +21,13 @@ func powershell(t *testing.T, script, stdin string) string {
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(raw))
 	cmd.Stdin = strings.NewReader(stdin)
+	// Under a pwsh 7 parent (the CI shell), its PSModulePath stops Windows PowerShell from loading ConvertTo-SecureString.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "PSMODULEPATH=") })
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("powershell.exe: %v", err)
+		t.Fatalf("powershell.exe: %v\n%s", err, stderr.String())
 	}
 	return strings.TrimSpace(string(out))
 }
