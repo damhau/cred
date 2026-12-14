@@ -119,6 +119,27 @@ def test_log_and_key_list(keyed, monkeypatch, capsys):
     assert "yubikey" in out and "(default)" in out and "passphrase" in out
 
 
+def test_log_preserves_long_process_commands(store, monkeypatch, capsys):
+    commands = {
+        123: "cred get prod",
+        122: "/long/path/" + "a" * 200 + " first-end",
+        121: "/another/path/" + "b" * 200 + " second-end",
+    }
+    with monkeypatch.context() as proc:
+        proc.setattr(audit.Path, "read_bytes", lambda path: commands[int(path.parent.name)].replace(" ", "\0").encode() + b"\0")
+        proc.setattr(audit.Path, "read_text", lambda path: f"{path.parent.name} (process) S {int(path.parent.name) - 1}")
+        chain = audit.process_chain(123, depth=3)
+
+    assert chain == [f"{pid} {commands[pid]}" for pid in (123, 122, 121)]
+    audit.record("read", name="prod", tier="confirm", chain=chain)
+    assert run(store, "log") == 0
+    out = capsys.readouterr().out
+    assert f"{commands[122]} < {commands[121]}" in out
+    assert commands[123] not in out
+    assert run(store, "log", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["chain"] == chain
+
+
 def test_doctor_with_fakes(keyed, capsys):
     assert run(keyed, "doctor", "--yubikey") == 0
     out = capsys.readouterr().out

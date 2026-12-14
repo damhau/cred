@@ -10,7 +10,6 @@ from pathlib import Path
 from .core import CredError, utcnow
 
 CHAIN_DEPTH = 4
-CMDLINE_MAX = 160
 
 
 def log_path():
@@ -42,7 +41,7 @@ def process_chain(pid, depth=CHAIN_DEPTH):
             stat = Path(f"/proc/{pid}/stat").read_text()
         except OSError:
             break
-        chain.append(f"{pid} {cmd[:CMDLINE_MAX]}")
+        chain.append(f"{pid} {cmd}")
         pid = int(stat.rsplit(")", 1)[1].split()[1])
     return chain
 

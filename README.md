@@ -101,7 +101,7 @@ From Python (`uv run --with git+https://github.com/damhau/cred script.py`): `cre
   `cred lock`, or when WSL stops.
 * **Confirm reads** go straight to the device from the reading process; the agent cannot open them.
 * **Audit log**: `~/.local/state/credstore/audit.log` (JSON lines). Anything running as you can edit it: it shows
-  activity, it does not prove it.
+  activity, it does not prove it. Command lines truncated in older entries cannot be recovered.
 
 ## What this does and does not protect
 
