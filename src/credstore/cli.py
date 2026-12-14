@@ -263,7 +263,7 @@ def cmd_log(args, store):
     for e in entries:
         when = datetime.fromisoformat(e["ts"]).astimezone().strftime("%Y-%m-%d %H:%M:%S")
         result = "" if e.get("ok", True) else "FAILED"
-        chain = " < ".join(c.split(" ", 1)[-1][:50] for c in (e.get("chain") or [])[1:3])
+        chain = " < ".join(c.split(" ", 1)[-1] for c in (e.get("chain") or [])[1:3])
         print(f"{when}  {e['event']:<9} {e.get('name', ''):<24} {e.get('tier', ''):<8} {result:<6}  {chain}".rstrip())
 
 
