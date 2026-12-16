@@ -61,8 +61,10 @@ class FakeFido:
         self.hello_prf_at_create = True
         self.touches = 0
         self.asked = []
+        self.windows = []
 
-    def enroll(self, rp_id, salts, exclude=(), platform=False):
+    def enroll(self, rp_id, salts, exclude=(), platform=False, window=None):
+        self.windows.append(window)
         if self.plugged is False:
             raise CredError("WebAuthn: NotAllowedError: timed out")
         self.touches += 1
@@ -74,7 +76,8 @@ class FakeFido:
                 return cred_id, []
         return cred_id, [self._prf(cred_id, s) for s in salts]
 
-    def prf(self, rp_id, creds):
+    def prf(self, rp_id, creds, window=None):
+        self.windows.append(window)
         if self.plugged is False:
             raise CredError("WebAuthn: NotAllowedError: timed out")
         self.touches += 1

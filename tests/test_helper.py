@@ -28,6 +28,8 @@ def b64(data):
 
 
 def webauthn(req):
+    with open(os.environ["FAKE_HELPER_LOG"] + "-window", "w") as f:
+        json.dump(req.get("window"), f)
     cred_id, salts = ("bmV3", req["salts"]) if req["op"] == "enroll" else next(iter(req["creds"].items()))
     outputs = [base64.urlsafe_b64encode(hashlib.sha256((cred_id + s).encode()).digest()).decode().rstrip("=") for s in salts]
     return json.dumps({"cred_id": cred_id, "outputs": outputs}).encode()
@@ -197,6 +199,22 @@ def test_device_prompts_go_through_the_helper(fake_helper, fake_uv):
     assert fido.prf("cred.local", {b"k1": [s1]}) == (b"k1", [fake_prf(b"k1", s1)])
     assert fido.helper_api() == 9
     assert fake_uv.launches() == 0
+
+
+def test_the_window_text_goes_to_the_helper_unless_turned_off(fake_helper, tmp_path, monkeypatch):
+    monkeypatch.delenv("CREDSTORE_PROMPT_WINDOW", raising=False)
+    fido, window = WindowsFido(helper=Helper(fake_helper.exe)), {"title": "cred: read \"é\"", "lines": ["asked by: me"]}
+
+    def shown():
+        return json.loads((tmp_path / "launches-window").read_text())
+
+    fido.prf("cred.local", {b"k1": [b"1" * 32]}, window)
+    assert shown() == window
+    fido.enroll("cred.local", [b"1" * 32], window=window)
+    assert shown() == window
+    monkeypatch.setenv("CREDSTORE_PROMPT_WINDOW", "off")
+    fido.prf("cred.local", {b"k1": [b"1" * 32]}, window)
+    assert shown() is None
 
 
 def test_a_helper_from_before_webauthn_leaves_prompts_to_uv(fake_helper, fake_uv, monkeypatch):

@@ -15,6 +15,8 @@ func (windowsWebAuthn) makeCredential(string, [][]byte, [][]byte, bool) (deviceA
 	return deviceAnswer{}, errNoWebAuthn
 }
 
+func (windowsWebAuthn) show(promptWindow) func() { return func() {} }
+
 func (windowsWebAuthn) getAssertion(string, []credentialSalts) (deviceAnswer, error) {
 	return deviceAnswer{}, errNoWebAuthn
 }

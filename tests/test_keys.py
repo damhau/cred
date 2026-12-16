@@ -4,7 +4,7 @@ import pytest
 
 from credstore import audit
 from credstore.core import CredError, b64d
-from credstore.keys import passphrase_slot_keys, secret_entropy
+from credstore.keys import passphrase_slot_keys, secret_entropy, short_command, window_text
 from tests.conftest import PASSPHRASE
 
 
@@ -190,3 +190,30 @@ def test_a_prompt_that_cannot_be_logged_is_refused(keyed, env):
     with pytest.raises(CredError, match="audit log"):
         keyed.keys.data_key("unlock")
     assert keyed.fido.touches == touches
+
+
+@pytest.mark.parametrize("entry, shown", [
+    ("12 /home/me/.local/share/uv/tools/credstore/bin/python3 /home/me/.local/bin/cred get ebics/pass", "cred get ebics/pass"),
+    ("12 /home/me/ebics/.venv/bin/python3.11 /home/me/ebics/.venv/bin/ebics statements", "ebics statements"),
+    ("12 python3 -c print(1)", "python3 -c print(1)"),
+    ("12 -bash", "-bash"),
+    ("12 /usr/bin/find /", "find /"),
+    ("12 evil\u202e\x1b[2J", "evil??[2J"),
+    ("12 ", ""),
+])
+def test_short_command(entry, shown):
+    assert short_command(entry) == shown
+
+
+def test_window_text():
+    chain = ["4 /usr/bin/python3 /home/me/.local/bin/cred get root", "3 uv run app", "2 -bash", "1 /init"]
+    assert window_text({"action": "read", "name": "root", "chain": chain}) == {
+        "title": 'cred: read "root"', "lines": ["asked by: cred get root", "started by: uv run app", "started by: -bash"]}
+    assert window_text({"action": "unlock", "chain": []}) == {"title": "cred: unlock the locked secrets", "lines": []}
+    assert len(window_text({"action": "unlock", "chain": ["1 " + "x" * 500]})["lines"][0]) < 140
+
+
+def test_the_device_is_asked_with_the_text_for_the_window(keyed):
+    keyed.set("root", "r00t", tier="confirm")
+    keyed.get("root")
+    assert [w["title"] for w in keyed.fido.windows] == ["cred: enroll this device", 'cred: write "root"', 'cred: read "root"']

@@ -22,6 +22,14 @@ type fakeAuthenticator struct {
 	platform                 bool
 	exclude                  [][]byte
 	creds                    []credentialSalts
+	window                   promptWindow
+	events                   []string
+}
+
+func (f *fakeAuthenticator) show(w promptWindow) func() {
+	f.window = w
+	f.events = append(f.events, "show")
+	return func() { f.events = append(f.events, "hide") }
 }
 
 func devicePRF(credID, salt []byte) []byte {
@@ -41,6 +49,7 @@ func (f *fakeAuthenticator) version() (uint32, error) { return 9, f.fail }
 
 func (f *fakeAuthenticator) makeCredential(_ string, salts, exclude [][]byte, platform bool) (deviceAnswer, error) {
 	f.platform, f.exclude = platform, exclude
+	f.events = append(f.events, "prompt")
 	a := deviceAnswer{credID: []byte("cred-new"), authData: f.authData([]byte("\xa1\x6bhmac-secret\xf5"))}
 	if f.noHMACSecret {
 		a.authData = f.authData(nil)
@@ -53,6 +62,7 @@ func (f *fakeAuthenticator) makeCredential(_ string, salts, exclude [][]byte, pl
 
 func (f *fakeAuthenticator) getAssertion(_ string, creds []credentialSalts) (deviceAnswer, error) {
 	f.creds = creds
+	f.events = append(f.events, "prompt")
 	a := deviceAnswer{authData: f.authData(nil)}
 	for _, c := range creds {
 		if string(c.id) == f.answerWith {
@@ -165,6 +175,25 @@ func TestWebAuthnFailures(t *testing.T) {
 		if _, msg := ask(t, &c.device, c.request); msg != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, msg, c.want)
 		}
+	}
+}
+
+func TestTheWindowIsOpenWhileThePromptIs(t *testing.T) {
+	request := map[string]any{"op": "prf", "rp_id": "cred.local", "creds": map[string][]string{url64("k1"): {url64("a")}},
+		"window": map[string]any{"title": "cred: read \"root\"", "lines": []string{"asked by: é"}}}
+	for _, f := range []*fakeAuthenticator{{answerWith: "k1"}, {fail: errors.New("cancelled")}} {
+		ask(t, f, request)
+		if !slices.Equal(f.events, []string{"show", "prompt", "hide"}) {
+			t.Errorf("got %v", f.events)
+		}
+		if f.window.Title != "cred: read \"root\"" || !slices.Equal(f.window.Lines, []string{"asked by: é"}) {
+			t.Errorf("got %+v", f.window)
+		}
+	}
+	delete(request, "window")
+	f := &fakeAuthenticator{answerWith: "k1"}
+	if ask(t, f, request); !slices.Equal(f.events, []string{"prompt"}) {
+		t.Errorf("no window asked for: got %v", f.events)
 	}
 }
 

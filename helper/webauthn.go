@@ -27,6 +27,15 @@ type authenticator interface {
 	version() (uint32, error)
 	makeCredential(rpID string, salts, exclude [][]byte, platform bool) (deviceAnswer, error)
 	getAssertion(rpID string, creds []credentialSalts) (deviceAnswer, error)
+	// show opens a window that says what the prompt is for, and returns how to close it. Failing to is not an error: the
+	// prompt matters more, and cred has logged the same text.
+	show(promptWindow) (hide func())
+}
+
+// promptWindow has nothing to click: the Windows prompt next to it is the one to answer.
+type promptWindow struct {
+	Title string   `json:"title"`
+	Lines []string `json:"lines"`
 }
 
 type credentialSalts struct {
@@ -51,6 +60,7 @@ type webauthnRequest struct {
 	Exclude  []string            `json:"exclude"`
 	Platform bool                `json:"platform"`
 	Creds    map[string][]string `json:"creds"`
+	Window   *promptWindow       `json:"window"`
 }
 
 type webauthnReply struct {
@@ -66,6 +76,9 @@ func webauthn(a authenticator, b64request []byte) ([]byte, error) {
 	var req webauthnRequest
 	if json.Unmarshal(raw, &req) != nil || req.RPID == "" {
 		return nil, errWebAuthnRequest
+	}
+	if req.Window != nil {
+		defer a.show(*req.Window)()
 	}
 	var answer deviceAnswer
 	switch req.Op {

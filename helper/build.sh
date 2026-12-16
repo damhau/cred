@@ -13,7 +13,7 @@ log=$(mktemp)
 trap 'rm -f "$log" rsrc_windows_*.syso' EXIT
 
 if ! go tool go-winres simply --arch "$arch" --out rsrc --manifest cli --product-name cred --file-description "cred helper" \
-        --original-filename cred-helper.exe --file-version 1.1.0 --product-version 1.1.0 2>"$log"; then
+        --original-filename cred-helper.exe --file-version 1.2.0 --product-version 1.2.0 2>"$log"; then
     cat "$log" >&2
     exit 1
 fi

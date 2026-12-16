@@ -13,6 +13,7 @@ never yields the confirm key.
 import hashlib
 import hmac
 import os
+import re
 import time
 from contextlib import contextmanager
 
@@ -30,6 +31,9 @@ DEVICES = ("yubikey", "hello")
 DEVICE_NAMES = {"fido2": "yubikey", "hello": "hello"}
 DEVICE_METHODS = tuple(DEVICE_NAMES)
 LABELS = {"fido2": "YubiKey", "hello": "Windows Hello", "passphrase": "recovery passphrase"}
+WINDOW_TITLES = {"unlock": "unlock the locked secrets", "enroll": "enroll this device", "key-add": "confirm, to enroll another device",
+                 "key-passwd": "confirm, to change the recovery passphrase", "doctor": "check that this device unlocks"}
+WINDOW_CALLERS, WINDOW_LINE_MAX = 3, 120
 HELLO_HINT = "Windows Hello returns PRF output on Windows 11 24H2/25H2 with the February 2026 update or later"
 
 
@@ -43,15 +47,32 @@ def passphrase_slot_keys(passphrase, params):
     return {w: hmac.new(master, b"credstore/slot/" + w.encode(), hashlib.sha256).digest() for w in WHICH}
 
 
+def short_command(entry):
+    """'123 /usr/bin/python3 /home/me/bin/cred get x' -> 'cred get x'. Any program picks its own command line, so control and
+    text-direction characters, which could forge another line, are replaced."""
+    words = [w.rstrip("/").rsplit("/", 1)[-1] or w if w.startswith("/") else w for w in entry.split()[1:]]
+    if len(words) > 1 and re.fullmatch(r"python[\d.]*", words[0]) and not words[1].startswith("-"):
+        words = words[1:]
+    return "".join(c if c.isprintable() else "?" for c in " ".join(words))[:WINDOW_LINE_MAX]
+
+
+def window_text(fields):
+    """What to show next to the Windows prompt, from the fields of its audit entry."""
+    action = fields["action"]
+    title = f"{action} \"{fields['name']}\"" if "name" in fields else WINDOW_TITLES.get(action, action)
+    callers = [c for c in map(short_command, fields["chain"]) if c and c != "init"][:WINDOW_CALLERS]
+    return {"title": f"cred: {title}", "lines": [f"{'started' if i else 'asked'} by: {c}" for i, c in enumerate(callers)]}
+
+
 @contextmanager
 def logged_prompt(method, reason):
     """Log a device prompt before Windows shows it, then its outcome: the Windows dialog cannot say what it is for, so a prompt
-    that cannot be logged is refused."""
+    that cannot be logged is refused. Gives the text for the window next to it."""
     fields = {"device": DEVICE_NAMES[method], **reason, "chain": audit.process_chain(os.getpid())}
     audit.record("prompt", **fields)
     start, outcome = time.monotonic(), {"ok": True}
     try:
-        yield
+        yield window_text(fields)
     except BaseException as e:
         outcome = {"ok": False, "error": str(e) or type(e).__name__}
         raise
@@ -140,8 +161,8 @@ class Keyring:
         if not slots:
             raise CredError(f"no {label} enrolled: use --with passphrase, or `cred key add {DEVICE_NAMES[method]}`")
         creds = {b64d(s["params"]["cred_id"]): [b64d(s["params"][f"salt_{w}"]) for w in which] for s in slots}
-        with logged_prompt(method, reason or {"action": f"open-{'+'.join(which)}"}):
-            cred_id, outputs = self.store.fido.prf(slots[0]["params"]["rp_id"], creds)
+        with logged_prompt(method, reason or {"action": f"open-{'+'.join(which)}"}) as window:
+            cred_id, outputs = self.store.fido.prf(slots[0]["params"]["rp_id"], creds, window)
         slot = next((s for s in slots if b64d(s["params"]["cred_id"]) == cred_id), None)
         if slot is None:
             raise CredError(f"{label} answered with a credential this store does not know")
@@ -173,11 +194,11 @@ class Keyring:
         salts = {w: os.urandom(32) for w in WHICH}
         cred_id = None
         try:
-            with logged_prompt(method, {"action": "enroll"}):
-                cred_id, outputs = self.store.fido.enroll(RP_ID, [salts[w] for w in WHICH], exclude, platform=platform)
+            with logged_prompt(method, {"action": "enroll"}) as window:
+                cred_id, outputs = self.store.fido.enroll(RP_ID, [salts[w] for w in WHICH], exclude, platform=platform, window=window)
             if len(outputs) < len(WHICH):
-                with logged_prompt(method, {"action": "enroll"}):
-                    _, outputs = self.store.fido.prf(RP_ID, {cred_id: [salts[w] for w in WHICH]})
+                with logged_prompt(method, {"action": "enroll"}) as window:
+                    _, outputs = self.store.fido.prf(RP_ID, {cred_id: [salts[w] for w in WHICH]}, window)
             if len(outputs) < len(WHICH):
                 raise CredError(f"{LABELS[method]} returned fewer PRF outputs than asked for")
         except CredError as e:

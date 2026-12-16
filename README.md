@@ -88,8 +88,19 @@ device chosen at `cred init`; `--passphrase` is short for `--with passphrase`.
 
 ### What is this prompt for?
 
-The Windows window only names `cred.local`: the WebAuthn API has no field for a message, so it cannot show the secret. cred
-logs each prompt just before Windows shows it, so run `cred log -n 5` while the window is still open:
+The Windows prompt only names `cred.local`: the WebAuthn API has no field for a message, so it cannot show the secret.
+Instead, `cred-helper.exe` opens a small window at the top of the screen while the prompt is open:
+
+    cred: read "root"
+    asked by: cred get root
+    started by: bash
+
+There is nothing to click in it, it never takes the keyboard, and it closes with the prompt. To turn it off, set
+`CREDSTORE_PROMPT_WINDOW=off`. It needs the helper from this version or later (run `helper/install.sh` again after an
+upgrade); `uv.exe` shows no window. Any program running as you can open a window that looks the same, so the log is the
+reference.
+
+cred logs each prompt just before Windows shows it, so you can also run `cred log -n 5` while the prompt is still open:
 
     2026-12-15 10:02:11  prompt    root                     confirm          yubikey to read: python ~/.local/bin/cred get root < bash < claude
     2026-12-15 10:02:15  answer    root                     confirm          yubikey to read, 4.1s
@@ -146,6 +157,7 @@ From Python (`uv run --with git+https://github.com/damhau/cred script.py`): `cre
 | `CREDSTORE_POWERSHELL`   | `powershell.exe`                             |
 | `CREDSTORE_HELPER`       | `%LOCALAPPDATA%\Programs\cred\cred-helper.exe` when installed; `off` for powershell.exe and uv.exe |
 | `CREDSTORE_UV_EXE`       | `uv.exe` on the PATH; only used without `cred-helper.exe` |
+| `CREDSTORE_PROMPT_WINDOW` | on; `off` for no window next to device prompts |
 | `CREDSTORE_AGENT_SOCKET` | `$XDG_RUNTIME_DIR/credstore/agent-<db hash>.sock` |
 | `CREDSTORE_AUDIT_LOG`    | `$XDG_STATE_HOME/credstore/audit.log`        |
 

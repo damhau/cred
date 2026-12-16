@@ -139,7 +139,8 @@ def find_uv():
 
 
 class WindowsFido:
-    """enroll(rp_id, salts, exclude, platform) and prf(rp_id, {cred_id: salts}); tests use a fake with the same two methods."""
+    """enroll(rp_id, salts, exclude, platform) and prf(rp_id, {cred_id: salts}); tests use a fake with the same two methods.
+    window is the text cred-helper.exe shows next to the Windows prompt; uv.exe shows none."""
 
     def __init__(self, uv_exe=None, helper=None):
         self._uv_exe = uv_exe
@@ -169,21 +170,22 @@ class WindowsFido:
             self._uv_exe = find_uv()
         return self._uv_exe
 
-    def enroll(self, rp_id, salts, exclude=(), platform=False):
+    def enroll(self, rp_id, salts, exclude=(), platform=False, window=None):
         """New credential on a security key, or on Windows Hello when platform;
         -> (cred_id, PRF outputs for salts, or [] when Windows gives none at creation)."""
         r = self._run({"op": "enroll", "rp_id": rp_id, "salts": [b64e(s) for s in salts], "exclude": [b64e(c) for c in exclude],
-                       "platform": platform})
+                       "platform": platform}, window)
         return b64d(r["cred_id"]), [b64d(o) for o in r.get("outputs") or []]
 
-    def prf(self, rp_id, creds):
+    def prf(self, rp_id, creds, window=None):
         """creds: {cred_id: [salt, salt?]}; any one of them answers -> (its cred_id, its PRF outputs)."""
-        r = self._run({"op": "prf", "rp_id": rp_id, "creds": {b64e(c): [b64e(s) for s in salts] for c, salts in creds.items()}})
+        r = self._run({"op": "prf", "rp_id": rp_id, "creds": {b64e(c): [b64e(s) for s in salts] for c, salts in creds.items()}}, window)
         return b64d(r["cred_id"]), [b64d(o) for o in r["outputs"]]
 
-    def _run(self, request):
+    def _run(self, request, window):
         if self.helper is not None:
-            ok, answer = self.helper.call("webauthn", base64.b64encode(json.dumps(request).encode()).decode(), timeout=TIMEOUT)
+            shown = {"window": window} if window and os.environ.get("CREDSTORE_PROMPT_WINDOW") != "off" else {}
+            ok, answer = self.helper.call("webauthn", base64.b64encode(json.dumps({**request, **shown}).encode()).decode(), timeout=TIMEOUT)
             if ok:
                 try:
                     return json.loads(base64.b64decode(answer, validate=True))
