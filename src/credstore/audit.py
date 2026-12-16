@@ -1,4 +1,4 @@
-"""Audit log: one JSON line per unlock, read, write and key change, with the calling process chain.
+"""Audit log: one JSON line per device prompt, unlock, read, write and key change, with the calling process chain.
 
 Any process running as you can edit this file, so it shows activity; it does not prove it.
 """

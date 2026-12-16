@@ -186,3 +186,15 @@ def test_key_add_hello_then_read_with_it(keyed, monkeypatch, capsys):
 def test_key_add_yubikey_still_works(keyed):
     assert run(keyed, "key", "add-yubikey", "--label", "backup") == 0
     assert [s["label"] for s in keyed.keyslots()][-1] == "backup"
+
+
+def test_log_says_what_a_prompt_was_for(keyed, monkeypatch, capsys):
+    run(keyed, "set", "root", "--tier", "confirm", stdin="r00t", monkeypatch=monkeypatch)
+    keyed.fido.plugged = False
+    run(keyed, "get", "root")
+    capsys.readouterr()
+    assert run(keyed, "log", "-n", "3") == 0
+    prompt, answer, read = capsys.readouterr().out.splitlines()
+    assert "prompt    root" in prompt and "yubikey to read: " in prompt and "pytest" in prompt
+    assert "answer    root" in answer and "FAILED" in answer and "timed out" in answer
+    assert "read      root" in read and "FAILED" in read

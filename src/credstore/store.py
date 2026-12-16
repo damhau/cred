@@ -171,7 +171,7 @@ class Store:
             return self.dpapi.protect(secret)
         if tier == "locked":
             return self.agent.protect(name, secret)
-        key = self.keys.data_key("confirm", method)
+        key = self.keys.data_key("confirm", method, {"action": "write", "name": name, "tier": tier})
         return self.dpapi.protect_bytes(secret.encode(), secret_entropy(key, name))
 
     def decrypt_locked(self, name, key):
@@ -190,7 +190,7 @@ class Store:
     def _confirm_read(self, name, blob, method):
         chain = audit.process_chain(os.getpid())
         try:
-            key = self.keys.data_key("confirm", method)
+            key = self.keys.data_key("confirm", method, {"action": "read", "name": name, "tier": "confirm"})
             secret = self.dpapi.unprotect_bytes(blob, secret_entropy(key, name)).decode()
         except CredError as e:
             audit.record("read", strict=False, name=name, tier="confirm", ok=False, error=str(e), chain=chain)

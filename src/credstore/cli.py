@@ -188,7 +188,7 @@ def cmd_unlock(args, store):
         raise CredError("--for is capped at 24h")
     if status := store.agent.status():
         raise CredError(f"already unlocked until {local_hhmm(status['until'])}: `cred lock` first")
-    key = bytearray(store.keys.data_key("unlock", method_of(args)))
+    key = bytearray(store.keys.data_key("unlock", method_of(args), {"action": "unlock"}))
     try:
         agent.start(store, key, ttl, min(idle, ttl), store.agent.path)
     finally:
@@ -251,6 +251,15 @@ def cmd_key_rm(args, store):
     print(f"removed key slot {args.id}", file=sys.stderr)
 
 
+def log_detail(e):
+    chain = [" ".join(c.split()[1:]) for c in e.get("chain") or []]
+    if e["event"] == "prompt":
+        return f"{e['device']} to {e['action']}: {' < '.join(chain[:3])}"
+    if e["event"] == "answer":
+        return f"{e['device']} to {e['action']}, {e['seconds']}s" + (f": {' '.join(e['error'].split())}" if e.get("error") else "")
+    return " < ".join(chain[1:3])
+
+
 def cmd_log(args, store):
     entries = audit.entries(args.n)
     if args.json:
@@ -263,8 +272,7 @@ def cmd_log(args, store):
     for e in entries:
         when = datetime.fromisoformat(e["ts"]).astimezone().strftime("%Y-%m-%d %H:%M:%S")
         result = "" if e.get("ok", True) else "FAILED"
-        chain = " < ".join(c.split(" ", 1)[-1] for c in (e.get("chain") or [])[1:3])
-        print(f"{when}  {e['event']:<9} {e.get('name', ''):<24} {e.get('tier', ''):<8} {result:<6}  {chain}".rstrip())
+        print(f"{when}  {e['event']:<9} {e.get('name', ''):<24} {e.get('tier', ''):<8} {result:<6}  {log_detail(e)}".rstrip())
 
 
 def helper_matches_powershell(helper, ps):
@@ -337,7 +345,7 @@ def cmd_doctor(args, store):
     if args.device and slots:
         method = method_of(args) or store.keys.default_method(slots)
         try:
-            store.keys.data_key("unlock", method)
+            store.keys.data_key("unlock", method, {"action": "doctor"})
             report("ok", f"{LABELS[method]} opens the unlock key")
         except CredError as e:
             report("FAIL", f"{LABELS[method]}: {e}")
@@ -417,7 +425,7 @@ def build_parser():
     r.add_argument("id", type=int)
     r.add_argument("--force", action="store_true", help="allow removing the only recovery passphrase")
 
-    lg = add(sub, "log", cmd_log, "show the audit log (who read what)")
+    lg = add(sub, "log", cmd_log, "show the audit log (who read what, and what each device prompt was for)")
     lg.add_argument("-n", type=int, default=20, help="entries to show (default 20)")
     lg.add_argument("--json", action="store_true")
     d = add(sub, "doctor", cmd_doctor, "check DPAPI (cred-helper.exe or PowerShell), keys and the agent")

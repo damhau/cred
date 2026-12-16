@@ -1,5 +1,8 @@
+import os
+
 import pytest
 
+from credstore import audit
 from credstore.core import CredError, b64d
 from credstore.keys import passphrase_slot_keys, secret_entropy
 from tests.conftest import PASSPHRASE
@@ -140,3 +143,50 @@ def test_the_device_chosen_at_init_stays_the_default(keyed):
 def test_a_device_that_is_not_enrolled(keyed):
     with pytest.raises(CredError, match="no Windows Hello enrolled.*cred key add hello"):
         keyed.keys.data_key("unlock", "hello")
+
+
+def test_the_prompt_is_logged_before_the_device_is_asked(keyed, monkeypatch):
+    keyed.set("root", "r00t", tier="confirm")
+    at_prompt, prf = [], keyed.fido.prf
+    monkeypatch.setattr(keyed.fido, "prf", lambda *args: at_prompt.append(audit.entries()[-1]) or prf(*args))
+    keyed.get("root")
+    (entry,) = at_prompt
+    assert {k: entry[k] for k in ("event", "device", "action", "name", "tier")} == {
+        "event": "prompt", "device": "yubikey", "action": "read", "name": "root", "tier": "confirm"}
+    assert entry["chain"][0].startswith(f"{os.getpid()} ")
+
+
+def test_every_prompt_gets_an_answer_entry(keyed):
+    keyed.keys.add_device("hello")
+    keyed.keys.set_passphrase(lambda: "a brand new recovery phrase")
+    keyed.keys.data_key("unlock")
+    entries = [(e["event"], e["device"], e["action"]) for e in audit.entries()]
+    asked = [("yubikey", "enroll"), ("yubikey", "key-add"), ("hello", "enroll"), ("yubikey", "key-passwd"), ("yubikey", "open-unlock")]
+    assert entries == [(event, *a) for a in asked for event in ("prompt", "answer")]
+
+
+@pytest.mark.parametrize("failure, error", [(CredError("WebAuthn: timed out"), "WebAuthn: timed out"), (KeyboardInterrupt(), "KeyboardInterrupt")])
+def test_a_prompt_that_fails_is_logged_with_its_error(keyed, monkeypatch, failure, error):
+    def prf(*args):
+        raise failure
+    monkeypatch.setattr(keyed.fido, "prf", prf)
+    with pytest.raises(type(failure)):
+        keyed.keys.data_key("unlock", reason={"action": "unlock"})
+    answer = audit.entries()[-1]
+    assert (answer["event"], answer["action"], answer["ok"], answer["error"]) == ("answer", "unlock", False, error)
+
+
+def test_the_passphrase_raises_no_device_prompt(keyed):
+    before = len(audit.entries())
+    keyed.keys.data_key("unlock", "passphrase")
+    assert len(audit.entries()) == before
+
+
+def test_a_prompt_that_cannot_be_logged_is_refused(keyed, env):
+    log = env / "audit.log"
+    log.unlink()
+    log.mkdir()
+    touches = keyed.fido.touches
+    with pytest.raises(CredError, match="audit log"):
+        keyed.keys.data_key("unlock")
+    assert keyed.fido.touches == touches

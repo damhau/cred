@@ -72,12 +72,26 @@ in, so the store is only as strong as the weakest one: a PIN-only Windows Hello 
     cred exec -e VAR=NAME [-e ...] -- command ...
     cred curl-config NAME USER                user = "USER:secret" for  curl -K - ...
     cred import NAME FILE                     adopts a ConvertFrom-SecureString .dpapi file (open tier)
-    cred log [-n 20] [--json]                 who read what
+    cred log [-n 20] [--json]                 who read what, and what each device prompt was for
     cred key list | add yubikey|hello | passwd | rm ID
     cred doctor [--device [--with yubikey|hello]]
 
 `--with yubikey|hello|passphrase` on get / set / tier / exec / curl-config / unlock / key picks how to verify, instead of the
 device chosen at `cred init`; `--passphrase` is short for `--with passphrase`.
+
+### What is this prompt for?
+
+The Windows window only names `cred.local`: the WebAuthn API has no field for a message, so it cannot show the secret. cred
+logs each prompt just before Windows shows it, so run `cred log -n 5` while the window is still open:
+
+    2026-12-15 10:02:11  prompt    root                     confirm          yubikey to read: python ~/.local/bin/cred get root < bash < claude
+    2026-12-15 10:02:15  answer    root                     confirm          yubikey to read, 4.1s
+
+`prompt` gives the secret, the action (`read`, `write`, `unlock`, `enroll`, `key-add`, `key-passwd`, `doctor`) and the
+processes that asked, closest first; `answer` gives the outcome, with the error when it failed. cred refuses to prompt when
+it cannot write that line, so a prompt for `cred.local` that is not in the log did not come from this version of cred:
+cancel it. Reading a `locked` secret never prompts; `confirm` secrets, `cred init`, `cred unlock`, `cred key add | passwd` and
+`cred doctor --device` do.
 
 From Python (`uv run --with git+https://github.com/damhau/cred script.py`): `credstore.get("splunk")`, `credstore.resolve("cred:splunk")`.
 

@@ -13,7 +13,10 @@ never yields the confirm key.
 import hashlib
 import hmac
 import os
+import time
+from contextlib import contextmanager
 
+from . import audit
 from .core import CredError, b64d, b64e
 
 RP_ID = "cred.local"
@@ -38,6 +41,22 @@ def passphrase_slot_keys(passphrase, params):
     master = hashlib.scrypt(passphrase.encode(), salt=b64d(params["salt"]), n=params["n"], r=params["r"], p=params["p"],
                             maxmem=SCRYPT_MAXMEM, dklen=32)
     return {w: hmac.new(master, b"credstore/slot/" + w.encode(), hashlib.sha256).digest() for w in WHICH}
+
+
+@contextmanager
+def logged_prompt(method, reason):
+    """Log a device prompt before Windows shows it, then its outcome: the Windows dialog cannot say what it is for, so a prompt
+    that cannot be logged is refused."""
+    fields = {"device": DEVICE_NAMES[method], **reason, "chain": audit.process_chain(os.getpid())}
+    audit.record("prompt", **fields)
+    start, outcome = time.monotonic(), {"ok": True}
+    try:
+        yield
+    except BaseException as e:
+        outcome = {"ok": False, "error": str(e) or type(e).__name__}
+        raise
+    finally:
+        audit.record("answer", strict=False, **fields, **outcome, seconds=round(time.monotonic() - start, 1))
 
 
 def check_passphrase(passphrase):
@@ -72,14 +91,15 @@ class Keyring:
         self.store.add_keyslots(rows)
         return rows
 
-    def data_key(self, which, method=None):
-        return self._open([which], method)[which]
+    def data_key(self, which, method=None, reason=None):
+        """reason: what the key is for, as audit fields (action, name, tier), logged with the device prompt."""
+        return self._open([which], method, reason)[which]
 
-    def data_keys(self, method=None):
-        return self._open(list(WHICH), method)
+    def data_keys(self, method=None, reason=None):
+        return self._open(list(WHICH), method, reason)
 
     def add_device(self, device, label=None, method=None):
-        keys = self.data_keys(method)
+        keys = self.data_keys(method, {"action": "key-add"})
         exclude = [b64d(s["params"]["cred_id"]) for s in self.slots() if s["method"] == METHODS[device]]
         row = self._device_slot(device, keys, label, exclude)
         self.store.add_keyslots([row])
@@ -87,7 +107,7 @@ class Keyring:
 
     def set_passphrase(self, choose, method=None):
         """Authenticate first (a device or the current passphrase), then ask choose() for the new passphrase."""
-        keys = self.data_keys(method)
+        keys = self.data_keys(method, {"action": "key-passwd"})
         row = self._passphrase_slot(keys, check_passphrase(choose()))
         self.store.replace_passphrase_slots(row)
         return row
@@ -104,23 +124,24 @@ class Keyring:
             raise CredError("this is the only recovery passphrase: losing the device would then lose the secrets (--force to remove anyway)")
         self.store.delete_keyslot(slot_id)
 
-    def _open(self, which, method):
+    def _open(self, which, method, reason):
         slots = self.slots()
         if not slots:
             raise CredError("no keys yet: run `cred init`")
         method = method or self.default_method(slots)
         if method in DEVICE_METHODS:
-            return self._open_device(method, [s for s in slots if s["method"] == method], which)
+            return self._open_device(method, [s for s in slots if s["method"] == method], which, reason)
         if method == "passphrase":
             return self._open_passphrase([s for s in slots if s["method"] == "passphrase"], which)
         raise CredError(f"unknown unlock method {method!r}")
 
-    def _open_device(self, method, slots, which):
+    def _open_device(self, method, slots, which, reason):
         label = LABELS[method]
         if not slots:
             raise CredError(f"no {label} enrolled: use --with passphrase, or `cred key add {DEVICE_NAMES[method]}`")
         creds = {b64d(s["params"]["cred_id"]): [b64d(s["params"][f"salt_{w}"]) for w in which] for s in slots}
-        cred_id, outputs = self.store.fido.prf(slots[0]["params"]["rp_id"], creds)
+        with logged_prompt(method, reason or {"action": f"open-{'+'.join(which)}"}):
+            cred_id, outputs = self.store.fido.prf(slots[0]["params"]["rp_id"], creds)
         slot = next((s for s in slots if b64d(s["params"]["cred_id"]) == cred_id), None)
         if slot is None:
             raise CredError(f"{label} answered with a credential this store does not know")
@@ -152,9 +173,11 @@ class Keyring:
         salts = {w: os.urandom(32) for w in WHICH}
         cred_id = None
         try:
-            cred_id, outputs = self.store.fido.enroll(RP_ID, [salts[w] for w in WHICH], exclude, platform=platform)
+            with logged_prompt(method, {"action": "enroll"}):
+                cred_id, outputs = self.store.fido.enroll(RP_ID, [salts[w] for w in WHICH], exclude, platform=platform)
             if len(outputs) < len(WHICH):
-                _, outputs = self.store.fido.prf(RP_ID, {cred_id: [salts[w] for w in WHICH]})
+                with logged_prompt(method, {"action": "enroll"}):
+                    _, outputs = self.store.fido.prf(RP_ID, {cred_id: [salts[w] for w in WHICH]})
             if len(outputs) < len(WHICH):
                 raise CredError(f"{LABELS[method]} returned fewer PRF outputs than asked for")
         except CredError as e:
