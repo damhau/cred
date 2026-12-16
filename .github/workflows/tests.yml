@@ -31,3 +31,16 @@ jobs:
           cache-dependency-path: helper/go.sum
       - run: go vet ./...
       - run: go test -v ./...
+
+  helper-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+      - run: helper/build.sh ${{ matrix.arch }} "$RUNNER_TEMP/cred-helper.exe"

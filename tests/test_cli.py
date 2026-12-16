@@ -1,5 +1,6 @@
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -198,3 +199,17 @@ def test_log_says_what_a_prompt_was_for(keyed, monkeypatch, capsys):
     assert "prompt    root" in prompt and "yubikey to read: " in prompt and "pytest" in prompt
     assert "answer    root" in answer and "FAILED" in answer and "timed out" in answer
     assert "read      root" in read and "FAILED" in read
+
+
+@pytest.mark.parametrize("origin, shown", [
+    ({"url": "https://github.com/damhau/cred", "vcs_info": {"vcs": "git", "commit_id": "59df7b86db1096a10714c35b8c34182ee3a09a80"}}, "cred 1.2.3 (commit 59df7b8)"),
+    ({"url": "file:///home/me/cred", "dir_info": {}}, "cred 1.2.3 (from file:///home/me/cred)"),
+    (None, "cred 1.2.3"),
+])
+def test_version_says_where_it_came_from(store, monkeypatch, capsys, origin, shown):
+    dist = SimpleNamespace(version="1.2.3", read_text=lambda name: origin and json.dumps(origin))
+    monkeypatch.setattr(cli, "distribution", lambda name: dist)
+    with pytest.raises(SystemExit) as exit_:
+        run(store, "--version")
+    assert exit_.value.code == 0
+    assert capsys.readouterr().out.strip() == shown

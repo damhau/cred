@@ -10,6 +10,7 @@ import sys
 import time
 from collections import Counter
 from datetime import datetime
+from importlib.metadata import distribution
 from pathlib import Path
 
 from . import agent, audit
@@ -371,10 +372,26 @@ def cmd_doctor(args, store):
 
 # ---- parser
 
+def version():
+    """'0.5.0 (commit 59df7b8)' from GitHub, '0.5.0 (from file:///...)' from a folder: the number alone does not tell two builds apart."""
+    dist = distribution("credstore")
+    origin = json.loads(dist.read_text("direct_url.json") or "{}")
+    if commit := origin.get("vcs_info", {}).get("commit_id"):
+        return f"{dist.version} (commit {commit[:7]})"
+    return f"{dist.version} (from {origin['url']})" if "url" in origin else dist.version
+
+
+class VersionAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(f"cred {version()}")
+        parser.exit()
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="cred", description="Machine-bound secret store for WSL2 (Windows DPAPI), unlocked with a YubiKey "
                                                          "or Windows Hello. "
                                                          "Run `cred doctor` first.")
+    p.add_argument("--version", action=VersionAction, nargs=0, help="show the version and where it was installed from")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="command")
 
     def add(parent, name, func, help, *positionals, passphrase=False):

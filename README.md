@@ -30,7 +30,7 @@ WSL side:
     cred init                                   # pick the unlock device, set the recovery passphrase, one device check
     cred doctor --device
 
-Upgrade with `uv tool upgrade credstore`; pin a release with `git+https://github.com/damhau/cred@v0.4.0`. Keep the
+Upgrade with `uv tool upgrade credstore`; pin a release with `git+https://github.com/damhau/cred@v0.5.0`. Keep the
 recovery passphrase somewhere safe, offline: it is the way back in if the device is lost or reset.
 
 ### The Windows helper
@@ -81,6 +81,7 @@ in, so the store is only as strong as the weakest one: a PIN-only Windows Hello 
     cred log [-n 20] [--json]                 who read what, and what each device prompt was for
     cred key list | add yubikey|hello | passwd | rm ID
     cred doctor [--device [--with yubikey|hello]]
+    cred --version                            the version, and the commit or folder it was installed from
 
 `--with yubikey|hello|passphrase` on get / set / tier / exec / curl-config / unlock / key picks how to verify, instead of the
 device chosen at `cred init`; `--passphrase` is short for `--with passphrase`.

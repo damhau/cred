@@ -17,14 +17,9 @@ case "$(uname -m)" in
 esac
 
 work=$(mktemp -d)
-trap 'rm -rf "$work" rsrc_windows_*.syso' EXIT
+trap 'rm -rf "$work"' EXIT
 
-if ! go tool go-winres simply --arch "$arch" --out rsrc --manifest cli --product-name cred --file-description "cred helper" \
-        --original-filename cred-helper.exe --file-version 1.1.0 --product-version 1.1.0 2>"$work/winres.log"; then
-    cat "$work/winres.log" >&2
-    exit 1
-fi
-GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$work/cred-helper.exe" .
+./build.sh "$arch" "$work/cred-helper.exe"
 
 localappdata=$(cd /mnt/c && cmd.exe /d /c "echo %LOCALAPPDATA%" | tr -d '\r')
 dest="$(wslpath -u "$localappdata")/Programs/cred"
