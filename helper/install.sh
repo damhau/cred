@@ -19,8 +19,8 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf "$work" rsrc_windows_*.syso' EXIT
 
-if ! go tool go-winres simply --arch "$arch" --out rsrc --manifest cli --product-name cred --file-description "cred DPAPI helper" \
-        --original-filename cred-helper.exe --file-version 1.0.0 --product-version 1.0.0 2>"$work/winres.log"; then
+if ! go tool go-winres simply --arch "$arch" --out rsrc --manifest cli --product-name cred --file-description "cred helper" \
+        --original-filename cred-helper.exe --file-version 1.1.0 --product-version 1.1.0 2>"$work/winres.log"; then
     cat "$work/winres.log" >&2
     exit 1
 fi

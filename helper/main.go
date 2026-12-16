@@ -1,4 +1,5 @@
-// Command cred-helper is cred's DPAPI for the current Windows user: one request per stdin line, one answer per stdout line.
+// Command cred-helper is cred's way into Windows, DPAPI and WebAuthn for the current user: one request per stdin line, one
+// answer per stdout line.
 package main
 
 import (
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -33,7 +35,7 @@ var (
 )
 
 func main() {
-	if err := serve(os.Stdin, os.Stdout, dpapi{}); err != nil {
+	if err := serve(os.Stdin, os.Stdout, dpapi{}, windowsWebAuthn{}); err != nil {
 		os.Stderr.WriteString("cred-helper: " + err.Error() + "\n")
 		os.Exit(1)
 	}
@@ -41,12 +43,12 @@ func main() {
 
 // serve answers until stdin closes, so the caller decides whether a process lives for one call or for many.
 // Request and answer buffers are wiped once used: a kept-alive helper should not hold the last secret it handled.
-func serve(r io.Reader, w io.Writer, c cipher) error {
+func serve(r io.Reader, w io.Writer, c cipher, a authenticator) error {
 	in := bufio.NewScanner(r)
 	in.Buffer(make([]byte, 0, 64<<10), maxLine)
 	for in.Scan() {
 		line := in.Bytes()
-		reply := answer(c, line)
+		reply := answer(c, a, line)
 		clear(line)
 		_, err := w.Write(reply)
 		clear(reply)
@@ -57,9 +59,9 @@ func serve(r io.Reader, w io.Writer, c cipher) error {
 	return in.Err()
 }
 
-func answer(c cipher, line []byte) []byte {
+func answer(c cipher, a authenticator, line []byte) []byte {
 	op, rest, _ := bytes.Cut(line, []byte(" "))
-	out, err := run(c, string(op), bytes.Fields(rest))
+	out, err := run(c, a, string(op), bytes.Fields(rest))
 	if err != nil {
 		return []byte("err " + strings.Join(strings.Fields(err.Error()), " ") + "\n")
 	}
@@ -69,7 +71,7 @@ func answer(c cipher, line []byte) []byte {
 	return reply
 }
 
-func run(c cipher, op string, args [][]byte) ([]byte, error) {
+func run(c cipher, a authenticator, op string, args [][]byte) ([]byte, error) {
 	switch {
 	case op == "ping" && len(args) == 0:
 		return []byte(protocol), nil
@@ -81,6 +83,11 @@ func run(c cipher, op string, args [][]byte) ([]byte, error) {
 		return withEntropy(c.protect, args[0], args[1])
 	case op == "unprotect" && len(args) == 2:
 		return withEntropy(c.unprotect, args[0], args[1])
+	case op == "webauthn-version" && len(args) == 0:
+		v, err := a.version()
+		return strconv.AppendUint(nil, uint64(v), 10), err
+	case op == "webauthn" && len(args) == 1:
+		return webauthn(a, args[0])
 	}
 	return nil, errRequest
 }

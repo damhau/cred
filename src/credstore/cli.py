@@ -330,7 +330,11 @@ def cmd_doctor(args, store):
     devices = [m for m in DEVICE_METHODS if methods[m]]
     if isinstance(store.fido, WindowsFido) and (devices or args.device):
         try:
-            report("ok", f"uv.exe: {find_uv()}")
+            if api := store.fido.helper_api():
+                report("ok", f"device prompts: cred-helper.exe (webauthn.dll API {api})")
+            else:
+                hint = "" if os.environ.get("CREDSTORE_HELPER") == "off" else " (helper/install.sh makes cred-helper.exe do this, without uv.exe)"
+                report("ok", f"device prompts: {find_uv()}{hint}")
         except CredError as e:
             report("FAIL", str(e))
     if not slots:

@@ -1,11 +1,14 @@
 """YubiKey and Windows Hello through WebAuthn PRF (hmac-secret) and the Windows WebAuthn API.
 
-Since Windows 10 1903 a non-admin process can only reach a FIDO key through webauthn.dll, so the helper below runs in
-Windows Python (uv.exe) with Yubico's fido2 library. The same call reaches Windows Hello when the credential is a
-platform one. Only non-secret values (credential ids, salts) go in argv; the PRF outputs come back on stdout. The
-authenticator verifies the user itself and the output for a salt never changes, which makes it usable as key material.
+Since Windows 10 1903 a non-admin process can only reach a FIDO key through webauthn.dll, so the call runs on the Windows
+side: in cred-helper.exe when it is installed, else in Windows Python (uv.exe) with Yubico's fido2 library. The same call
+reaches Windows Hello when the credential is a platform one. Both take the same request and give the same PRF outputs.
+Only non-secret values (credential ids, salts) go in uv.exe's argv; the PRF outputs come back on stdout. The authenticator
+verifies the user itself and the output for a salt never changes, which makes it usable as key material.
 """
 
+import base64
+import binascii
 import glob
 import json
 import os
@@ -14,10 +17,12 @@ import subprocess
 from pathlib import Path
 
 from .core import CredError, b64d, b64e
+from .dpapi import Helper, find_helper
 
 FIDO2_VERSION = "2.2.1"
 WINDOWS_PYTHON = "3.12"
-TIMEOUT = 180               # seconds: the first run downloads Python and fido2 on the Windows side
+TIMEOUT = 180               # seconds: the first uv.exe run downloads Python and fido2 on the Windows side
+OLD_HELPER = "unknown request"      # how a cred-helper.exe from before WebAuthn answers
 
 HELPER = r'''
 import sys
@@ -136,8 +141,27 @@ def find_uv():
 class WindowsFido:
     """enroll(rp_id, salts, exclude, platform) and prf(rp_id, {cred_id: salts}); tests use a fake with the same two methods."""
 
-    def __init__(self, uv_exe=None):
+    def __init__(self, uv_exe=None, helper=None):
         self._uv_exe = uv_exe
+        self._helper = helper
+
+    @property
+    def helper(self):
+        """cred-helper.exe, or None when it is not installed."""
+        if self._helper is None and (exe := find_helper()):
+            self._helper = Helper(exe)
+        return self._helper
+
+    def helper_api(self):
+        """The webauthn.dll API version cred-helper.exe sees, or None when prompts go through uv.exe."""
+        if self.helper is None:
+            return None
+        ok, answer = self.helper.call("webauthn-version")
+        if ok:
+            return int(answer)
+        if answer == OLD_HELPER:
+            return None
+        raise CredError(f"WebAuthn: {answer}")
 
     @property
     def uv_exe(self):
@@ -158,6 +182,18 @@ class WindowsFido:
         return b64d(r["cred_id"]), [b64d(o) for o in r["outputs"]]
 
     def _run(self, request):
+        if self.helper is not None:
+            ok, answer = self.helper.call("webauthn", base64.b64encode(json.dumps(request).encode()).decode(), timeout=TIMEOUT)
+            if ok:
+                try:
+                    return json.loads(base64.b64decode(answer, validate=True))
+                except (binascii.Error, ValueError):
+                    raise CredError(f"{self.helper.exe} sent an unreadable answer") from None
+            if answer != OLD_HELPER:
+                raise CredError(f"WebAuthn: {answer}")
+        return self._run_uv(request)
+
+    def _run_uv(self, request):
         uv = self.uv_exe
         cmd = [uv, "run", "--quiet", "--no-project", "--python", WINDOWS_PYTHON, "--with", f"fido2=={FIDO2_VERSION}",
                "python", "-", b64e(json.dumps(request).encode())]

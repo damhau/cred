@@ -154,28 +154,34 @@ class Helper(Backend):
             proc.kill()
             proc.wait()
 
-    def _run(self, op, *args):
+    def call(self, op, *args, timeout=None):
+        """One request -> (True, its answer) or (False, the helper's error message)."""
+        timeout = timeout or TIMEOUT
         line = " ".join((op, *args)).encode() + b"\n"
-        answer = self._ask(line) if self.keep_alive else self._once(line)
+        answer = self._ask(line, timeout) if self.keep_alive else self._once(line, timeout)
         status, _, payload = answer.partition(" ")
-        if status == "ok":
-            return payload
-        if status == "err":
-            raise CredError(f"DPAPI call failed: {explain(payload)}")
-        raise CredError(f"{self.exe} sent an unreadable answer")
+        if status not in ("ok", "err"):
+            raise CredError(f"{self.exe} sent an unreadable answer")
+        return status == "ok", payload
 
-    def _once(self, line):
+    def _run(self, op, *args):
+        ok, payload = self.call(op, *args)
+        if not ok:
+            raise CredError(f"DPAPI call failed: {explain(payload)}")
+        return payload
+
+    def _once(self, line, timeout):
         try:
-            r = subprocess.run([self.exe], input=line, capture_output=True, timeout=TIMEOUT, cwd=windows_cwd(self.exe))
+            r = subprocess.run([self.exe], input=line, capture_output=True, timeout=timeout, cwd=windows_cwd(self.exe))
         except OSError as e:
             raise self._cannot_start(e) from None
         except subprocess.TimeoutExpired:
-            raise CredError(f"{self.exe} did not answer within {TIMEOUT}s") from None
+            raise CredError(f"{self.exe} did not answer within {timeout}s") from None
         if r.returncode:
             raise CredError(f"{self.exe} failed: {r.stderr.decode('utf-8', 'replace').strip()[-300:] or f'exit code {r.returncode}'}")
-        return r.stdout.decode("ascii", "replace").strip()
+        return r.stdout.decode("utf-8", "replace").strip()
 
-    def _ask(self, line):
+    def _ask(self, line, timeout):
         if self._proc is None or self._proc.poll() is not None:
             self.close()
             try:
@@ -186,7 +192,7 @@ class Helper(Backend):
         try:
             self._proc.stdin.write(line)
             self._proc.stdin.flush()
-            return self._read_line(self._proc.stdout.fileno())
+            return self._read_line(self._proc.stdout.fileno(), timeout)
         except OSError:
             self.close(kill=True)
             raise CredError(f"{self.exe} stopped answering") from None
@@ -194,17 +200,17 @@ class Helper(Backend):
             self.close(kill=True)
             raise
 
-    def _read_line(self, fd):
-        data, deadline = b"", time.monotonic() + TIMEOUT
+    def _read_line(self, fd, timeout):
+        data, deadline = b"", time.monotonic() + timeout
         while not data.endswith(b"\n"):
             left = deadline - time.monotonic()
             if left <= 0 or not select.select([fd], [], [], left)[0]:
-                raise CredError(f"{self.exe} did not answer within {TIMEOUT}s")
+                raise CredError(f"{self.exe} did not answer within {timeout}s")
             chunk = os.read(fd, 65536)
             if not chunk:
                 raise CredError(f"{self.exe} stopped answering")
             data += chunk
-        return data.decode("ascii", "replace").strip()
+        return data.decode("utf-8", "replace").strip()
 
     def _cannot_start(self, e):
         return CredError(f"cannot start {self.exe}: {e.strerror} (set CREDSTORE_HELPER, or CREDSTORE_HELPER=off for powershell.exe)")

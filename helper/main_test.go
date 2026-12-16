@@ -30,8 +30,13 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 
 func talk(t *testing.T, c cipher, lines ...string) []string {
 	t.Helper()
+	return talkTo(t, c, &fakeAuthenticator{}, lines...)
+}
+
+func talkTo(t *testing.T, c cipher, a authenticator, lines ...string) []string {
+	t.Helper()
 	var out bytes.Buffer
-	if err := serve(strings.NewReader(strings.Join(lines, "\n")+"\n"), &out, c); err != nil {
+	if err := serve(strings.NewReader(strings.Join(lines, "\n")+"\n"), &out, c, a); err != nil {
 		t.Fatalf("serve: %v", err)
 	}
 	return strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
@@ -95,7 +100,7 @@ func TestBadRequestsGetAnErrorAndTheNextOneStillWorks(t *testing.T) {
 
 func TestLineTooLong(t *testing.T) {
 	var out bytes.Buffer
-	if err := serve(strings.NewReader("protect "+strings.Repeat("A", maxLine)+"\n"), &out, &fakeCipher{}); err == nil {
+	if err := serve(strings.NewReader("protect "+strings.Repeat("A", maxLine)+"\n"), &out, &fakeCipher{}, &fakeAuthenticator{}); err == nil {
 		t.Fatal("expected an error for a line over maxLine")
 	}
 }
