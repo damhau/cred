@@ -4,6 +4,7 @@ package main
 
 import (
 	"runtime"
+	"slices"
 	"time"
 	"unsafe"
 
@@ -26,6 +27,12 @@ const (
 	swShowNoActivate = 4
 	wmSetFont        = 0x0030
 	wmQuit           = 0x0012
+	wmTimer          = 0x0113
+
+	swpNoSize     = 0x0001
+	swpNoZOrder   = 0x0004
+	swpNoActivate = 0x0010
+	swpShowWindow = 0x0040
 
 	monitorDefaultToPrimary = 1
 	fontNormal              = 400
@@ -39,10 +46,16 @@ const (
 	titleHeight   = 28
 	lineHeight    = 22
 	topMargin     = 24
+	promptGap     = 8
 
 	maxLines = 4
 
 	openTimeout = 2 * time.Second
+
+	// The class of the prompt's window. Its title would not do: Windows translates it.
+	promptClass    = "Credential Dialog Xaml Host"
+	followInterval = 50 * time.Millisecond
+	promptWait     = 2 * time.Second
 )
 
 var (
@@ -51,7 +64,10 @@ var (
 	procCreateWindowEx    = user32.NewProc("CreateWindowExW")
 	procDestroyWindow     = user32.NewProc("DestroyWindow")
 	procShowWindow        = user32.NewProc("ShowWindow")
-	procUpdateWindow      = user32.NewProc("UpdateWindow")
+	procSetWindowPos      = user32.NewProc("SetWindowPos")
+	procGetWindowRect     = user32.NewProc("GetWindowRect")
+	procFindWindowEx      = user32.NewProc("FindWindowExW")
+	procSetTimer          = user32.NewProc("SetTimer")
 	procSendMessage       = user32.NewProc("SendMessageW")
 	procGetMessage        = user32.NewProc("GetMessageW")
 	procDispatchMessage   = user32.NewProc("DispatchMessageW")
@@ -65,8 +81,6 @@ var (
 
 	dpiSystemAware = ^uintptr(1) // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, (HANDLE)-2
 )
-
-type rect struct{ left, top, right, bottom int32 }
 
 type monitorInfo struct {
 	size          uint32
@@ -97,16 +111,26 @@ func (windowsWebAuthn) show(w promptWindow) (hide func()) {
 func openWindow(w promptWindow) openedWindow {
 	opened := make(chan openedWindow, 1)
 	go func() {
-		runtime.LockOSThread() // never unlocked: the thread ends with the goroutine, and its DPI setting with it
+		runtime.LockOSThread() // never unlocked: the thread ends with the goroutine, and its timer and DPI setting with it
+		if procSetThreadDPI.Find() == nil {
+			procSetThreadDPI.Call(dpiSystemAware)
+		}
 		hwnd, fonts := createWindow(w)
+		f := follower{hwnd: hwnd, others: openPrompts(), since: time.Now()}
 		opened <- openedWindow{hwnd, windows.GetCurrentThreadId()}
 		if hwnd == 0 {
 			return
+		}
+		if timer, _, _ := procSetTimer.Call(0, 0, uintptr(followInterval.Milliseconds()), 0); timer == 0 {
+			f.show()
 		}
 		var m message
 		for {
 			if r, _, _ := procGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0); int32(r) <= 0 {
 				break
+			}
+			if m.hwnd == 0 && m.id == wmTimer {
+				f.follow()
 			}
 			procDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
 		}
@@ -130,18 +154,75 @@ func (o openedWindow) close() {
 	}
 }
 
-// createWindow builds the window from STATIC controls only, so it needs no window procedure of its own.
-func createWindow(w promptWindow) (hwnd windows.HWND, fonts []uintptr) {
+// follower keeps our window next to the prompt, which Windows opens after it, resizes between its steps, and lets you drag.
+type follower struct {
+	hwnd   windows.HWND
+	others []windows.HWND // prompts that were already open: they belong to another program
+	since  time.Time
+	shown  bool
+}
+
+func (f *follower) follow() {
+	for _, prompt := range openPrompts() {
+		if slices.Contains(f.others, prompt) {
+			continue
+		}
+		at, own := windowRect(prompt), windowRect(f.hwnd)
+		x, y := placeNextTo(at, workArea(prompt), own.right-own.left, own.bottom-own.top, scale(promptGap))
+		if !f.shown || x != own.left || y != own.top {
+			procSetWindowPos.Call(uintptr(f.hwnd), 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate|swpShowWindow)
+			f.shown = true
+		}
+		return
+	}
+	if !f.shown && time.Since(f.since) > promptWait {
+		f.show()
+	}
+}
+
+// show leaves the window where it was created, for a Windows whose prompt cannot be found.
+func (f *follower) show() {
+	procShowWindow.Call(uintptr(f.hwnd), swShowNoActivate)
+	f.shown = true
+}
+
+func openPrompts() (prompts []windows.HWND) {
+	class := wide(promptClass)
+	for h := uintptr(0); ; {
+		if h, _, _ = procFindWindowEx.Call(0, h, uintptr(unsafe.Pointer(class)), 0); h == 0 {
+			return prompts
+		}
+		if r := windowRect(windows.HWND(h)); windows.IsWindowVisible(windows.HWND(h)) && !cloaked(windows.HWND(h)) && r.right > r.left && r.bottom > r.top {
+			prompts = append(prompts, windows.HWND(h))
+		}
+	}
+}
+
+// cloaked windows count as visible although they are not drawn.
+func cloaked(hwnd windows.HWND) bool {
+	var v uint32
+	err := windows.DwmGetWindowAttribute(hwnd, windows.DWMWA_CLOAKED, unsafe.Pointer(&v), uint32(unsafe.Sizeof(v)))
+	return err == nil && v != 0
+}
+
+func windowRect(hwnd windows.HWND) (r rect) {
+	procGetWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&r)))
+	return r
+}
+
+func scale(px int32) int32 {
 	dpi := uintptr(96)
-	if procSetThreadDPI.Find() == nil && procGetDPIForSystem.Find() == nil {
-		procSetThreadDPI.Call(dpiSystemAware)
+	if procGetDPIForSystem.Find() == nil {
 		dpi, _, _ = procGetDPIForSystem.Call()
 	}
-	scale := func(px int32) int32 { return px * int32(dpi) / 96 }
+	return px * int32(dpi) / 96
+}
 
+// createWindow builds the window from STATIC controls only, so it needs no window procedure of its own. It starts hidden.
+func createWindow(w promptWindow) (hwnd windows.HWND, fonts []uintptr) {
 	lines := w.Lines[:min(len(w.Lines), maxLines)]
 	width, height := scale(windowWidth), scale(2*windowPadding+titleHeight+lineHeight*int32(len(lines)))
-	area := workArea()
+	area := workArea(windows.GetForegroundWindow())
 	hwnd = createStatic(0, "", wsExTopmost|wsExToolWindow|wsExNoActivate, wsPopup|wsBorder|wsClipChildren,
 		area.left+(area.right-area.left-width)/2, area.top+scale(topMargin), width, height)
 	if hwnd == 0 {
@@ -158,8 +239,6 @@ func createWindow(w promptWindow) (hwnd windows.HWND, fonts []uintptr) {
 	for _, line := range lines {
 		row(line, normal, scale(lineHeight))
 	}
-	procShowWindow.Call(uintptr(hwnd), swShowNoActivate)
-	procUpdateWindow.Call(uintptr(hwnd))
 	return hwnd, []uintptr{bold, normal}
 }
 
@@ -175,11 +254,11 @@ func createFont(height int32, weight uintptr) uintptr {
 	return f
 }
 
-// workArea is the screen of the window in use, without the taskbar: where Windows opens its prompt.
-func workArea() rect {
+// workArea is the screen that shows a window, without the taskbar.
+func workArea(hwnd windows.HWND) rect {
 	info := monitorInfo{}
 	info.size = uint32(unsafe.Sizeof(info))
-	monitor, _, _ := procMonitorFromWindow.Call(uintptr(windows.GetForegroundWindow()), monitorDefaultToPrimary)
+	monitor, _, _ := procMonitorFromWindow.Call(uintptr(hwnd), monitorDefaultToPrimary)
 	if ok, _, _ := procGetMonitorInfo.Call(monitor, uintptr(unsafe.Pointer(&info))); ok == 0 {
 		return rect{0, 0, 1024, 768}
 	}

@@ -89,11 +89,14 @@ device chosen at `cred init`; `--passphrase` is short for `--with passphrase`.
 ### What is this prompt for?
 
 The Windows prompt only names `cred.local`: the WebAuthn API has no field for a message, so it cannot show the secret.
-Instead, `cred-helper.exe` opens a small window at the top of the screen while the prompt is open:
+Instead, `cred-helper.exe` opens a small window just above the prompt and keeps it there if you move the prompt:
 
     cred: read "root"
     asked by: cred get root
     started by: bash
+
+If the screen has no room above the prompt, the window goes below it. If the helper can't find the prompt, the window
+opens at the top of the screen after two seconds.
 
 There is nothing to click in it, it never takes the keyboard, and it closes with the prompt. To turn it off, set
 `CREDSTORE_PROMPT_WINDOW=off`. It needs the helper from this version or later (run `helper/install.sh` again after an
